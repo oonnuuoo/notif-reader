@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b3a4b">
+<title>通知リーダー</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4efe4,#13191d);--card:light-dark(#fffdf8,#1c252b);--ink:light-dark(#1d2327,#e9e4da);--mute:light-dark(#6b6f70,#97a0a4);--line:light-dark(#ddd5c6,#2c383f);--pri:light-dark(#1b3a4b,#8fc3dc);--on:light-dark(#fff,#0d1a21);--acc:#e85d3a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--pri);color:var(--on);padding:12px 16px;display:flex;align-items:center;gap:10px}
+header h1{font-size:19px;margin:0;flex:1}
+main{max-width:720px;margin:0 auto;padding:14px 14px 80px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+button.pri{background:var(--pri);color:var(--on);border-color:var(--pri);font-weight:600}
+button.ghost{background:transparent;border-color:transparent;color:inherit}
+header button{color:var(--on);border-color:transparent;background:transparent;font-size:20px;min-width:44px;padding:0}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:16px}
+textarea{min-height:150px;resize:vertical}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>.grow{flex:1}
+.mute{color:var(--mute);font-size:14px}
+.banner{background:var(--acc);color:#fff;border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.banner button{background:#fff;color:#000;border:0}
+.item h3{margin:0 0 4px;font-size:17px;line-height:1.4;overflow-wrap:anywhere}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--acc)}
+.chunk{display:block;width:100%;text-align:left;white-space:pre-wrap;padding:12px;margin-bottom:8px;border-radius:10px;line-height:1.7;height:auto}
+.chunk.cur{border:2px solid var(--acc)}
+.chunk b{display:block;font-size:12px;color:var(--mute);font-weight:600;margin-bottom:4px}
+.empty{text-align:center;padding:40px 10px;color:var(--mute)}
+label{display:block;font-weight:600;margin:12px 0 6px}
+.fab{position:fixed;right:16px;bottom:16px;z-index:6;border-radius:28px;height:56px;padding:0 22px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.on{opacity:1}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <button id="back" aria-label="戻る" hidden>←</button>
+  <h1 id="htitle">通知リーダー</h1>
+  <button id="openSettings" aria-label="設定">⚙</button>
+</header>
+<main>
+  <div id="permBanner" class="banner" hidden>
+    <div class="row"><span class="grow">通知を表示するには許可が必要です。</span><button id="permBtn">通知を許可</button></div>
+  </div>
+
+  <!-- 一覧 -->
+  <section id="vList">
+    <div id="list"></div>
+  </section>
+
+  <!-- 追加 -->
+  <section id="vAdd" hidden>
+    <div class="card">
+      <label for="aTitle">タイトル（空欄なら1行目）</label>
+      <input id="aTitle" autocomplete="off">
+      <label for="aText">本文</label>
+      <textarea id="aText" placeholder="記事などの長文を貼り付け"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="paste">クリップボードから貼り付け</button>
+        <button id="pickFile">.txt を読み込む</button>
+        <input id="file" type="file" accept=".txt,.md,text/plain" hidden>
+      </div>
+      <p class="mute" id="aInfo"></p>
+      <div class="row"><button class="pri grow" id="save">リストに追加</button><button class="grow" id="saveRead">追加して通知で読む</button></div>
+    </div>
+  </section>
+
+  <!-- 詳細 -->
+  <section id="vDetail" hidden>
+    <div class="card">
+      <input id="dTitle" aria-label="タイトル">
+      <div class="bar"><i id="dBar"></i></div>
+      <div class="row">
+        <button class="pri grow" id="dRead">続きから通知</button>
+        <button id="dStart">最初から</button>
+        <button id="dDel">削除</button>
+      </div>
+      <p class="mute">段落をタップすると、そこから通知で表示します。</p>
+    </div>
+    <div id="chunks"></div>
+  </section>
+
+  <!-- 設定 -->
+  <section id="vSettings" hidden>
+    <div class="card">
+      <label for="sSize">1回に表示する文字数の目安</label>
+      <input id="sSize" type="number" min="80" max="1000" step="10" inputmode="numeric">
+      <p class="mute">変更すると全記事を再分割します（読んでいた位置は保持）。</p>
+      <label for="sButtons">通知のボタン</label>
+      <select id="sButtons">
+        <option value="prevnext">前へ ／ 次へ</option>
+        <option value="nextclose">次へ ／ 消去</option>
+      </select>
+      <label for="sTap">通知本文をタップしたとき</label>
+      <select id="sTap">
+        <option value="close">消去</option>
+        <option value="next">次へ</option>
+        <option value="open">アプリを開く</option>
+      </select>
+      <p class="mute" id="sInfo"></p>
+      <div class="row" style="margin-top:14px">
+        <button class="pri" id="sSave">保存</button>
+        <button id="sTest">テスト通知</button>
+        <button id="sClear">通知を消去</button>
+      </div>
+    </div>
+    <div class="card">
+      <label style="margin-top:0">バックアップ</label>
+      <div class="row"><button id="exp">書き出し(JSON)</button><button id="imp">読み込み</button><input id="impFile" type="file" accept=".json,application/json" hidden></div>
+    </div>
+  </section>
+</main>
+<button class="pri fab" id="fab">＋ 追加</button>
+<div class="toast" id="toast"></div>
+
+<script src="core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let reg = null, view = 'list', curId = null;
+
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),1800);}
+
+function go(v, id){
+  view = v; if (id !== undefined) curId = id;
+  for (const s of ['List','Add','Detail','Settings']) $('v'+s).hidden = v !== s.toLowerCase();
+  $('back').hidden = v === 'list';
+  $('fab').hidden = v !== 'list';
+  $('openSettings').hidden = v === 'settings';
+  $('htitle').textContent = {list:'通知リーダー',add:'記事を追加',detail:'記事',settings:'設定'}[v];
+  if (v !== 'list' && history.state?.v !== v) history.pushState({v}, '');
+  render();
+  scrollTo(0,0);
+}
+window.addEventListener('popstate', () => { view = 'list'; go('list'); });
+$('back').onclick = () => history.length > 1 ? history.back() : go('list');
+$('fab').onclick = () => { $('aTitle').value=''; $('aText').value=''; updInfo(); go('add'); };
+$('openSettings').onclick = () => go('settings');
+
+function permUI(){
+  const ok = 'Notification' in window && Notification.permission === 'granted';
+  $('permBanner').hidden = ok || !('Notification' in window);
+}
+async function ensurePerm(){
+  if (!('Notification' in window) || !reg) { toast('このブラウザは通知に対応していません'); return false; }
+  if (Notification.permission === 'granted') return true;
+  const p = await Notification.requestPermission(); permUI();
+  if (p !== 'granted') { toast('通知が許可されていません'); return false; }
+  return true;
+}
+$('permBtn').onclick = ensurePerm;
+
+async function readAt(id, pos){
+  if (!await ensurePerm()) return;
+  const a = await NR.db.get(id); if (!a) return;
+  a.pos = Math.max(0, Math.min(pos, a.chunks.length-1)); a.read = Date.now();
+  await NR.db.put(a);
+  await NR.show(reg, a, a.pos);
+  toast('通知に表示しました'); render();
+}
+
+async function render(){
+  if (view === 'list') {
+    const arr = (await NR.db.all()).sort((a,b)=>b.read-a.read);
+    $('list').innerHTML = arr.length ? arr.map(a => {
+      const n=a.chunks.length, p=Math.round((a.pos+1)/n*100);
+      return `<div class="card item"><h3>${esc(a.title)}</h3>
+        <div class="mute">${a.pos+1} / ${n}　・　${a.text.length.toLocaleString()}字</div>
+        <div class="bar"><i style="width:${p}%"></i></div>
+        <div class="row"><button class="pri grow" data-read="${esc(a.id)}">通知で読む</button><button data-open="${esc(a.id)}">開く</button></div></div>`;
+    }).join('') : `<div class="empty">まだ記事がありません。<br>右下の「＋ 追加」から長文を貼り付けてください。</div>`;
+  } else if (view === 'detail') {
+    const a = await NR.db.get(curId); if (!a) return go('list');
+    if (document.activeElement !== $('dTitle')) $('dTitle').value = a.title;
+    $('dBar').style.width = Math.round((a.pos+1)/a.chunks.length*100)+'%';
+    $('chunks').innerHTML = a.chunks.map((c,i)=>`<button class="card chunk${i===a.pos?' cur':''}" data-pos="${i}"><b>${i+1} / ${a.chunks.length}　${c.length}字</b>${esc(c)}</button>`).join('');
+  } else if (view === 'settings') {
+    const st = await NR.settings();
+    $('sSize').value = st.chunkSize; $('sTap').value = st.tapAction; $('sButtons').value = st.buttons;
+    const max = 'Notification' in window ? (Notification.maxActions ?? '不明') : '非対応';
+    $('sInfo').textContent = `このブラウザの通知ボタン上限：${max}個` + (max >= 3 ? '（前へ・次へ・消去の3つを表示します）' : '（スワイプでも消去できます）');
+  }
+}
+
+$('list').onclick = e => {
+  const r = e.target.closest('[data-read]'), o = e.target.closest('[data-open]');
+  if (r) NR.db.get(r.dataset.read).then(a => a && readAt(a.id, a.pos));
+  if (o) go('detail', o.dataset.open);
+};
+$('chunks').onclick = e => { const c = e.target.closest('[data-pos]'); if (c) readAt(curId, +c.dataset.pos); };
+$('dRead').onclick = async () => { const a = await NR.db.get(curId); readAt(curId, a.pos); };
+$('dStart').onclick = () => readAt(curId, 0);
+$('dTitle').onchange = async () => { const a = await NR.db.get(curId); a.title = $('dTitle').value.trim() || a.title; await NR.db.put(a); toast('タイトルを保存しました'); };
+$('dDel').onclick = () => {
+  const b = $('dDel');
+  if (b.dataset.armed) { NR.db.del(curId).then(async () => { if (reg) { for (const n of await reg.getNotifications({tag:NR.TAG})) if (n.data?.id === curId) n.close(); } toast('削除しました'); go('list'); }); }
+  else { b.dataset.armed = 1; b.textContent = 'もう一度で削除'; setTimeout(() => { delete b.dataset.armed; b.textContent = '削除'; }, 3000); }
+};
+
+// 追加
+async function updInfo(){
+  const t = $('aText').value, st = await NR.settings();
+  $('aInfo').textContent = t.trim() ? `${t.length.toLocaleString()}字 → ${NR.chunkText(t, st.chunkSize).length}個の表示単位` : '';
+}
+$('aText').oninput = updInfo;
+$('paste').onclick = async () => {
+  try { const t = await navigator.clipboard.readText(); if (t) { $('aText').value = t; updInfo(); } else toast('クリップボードが空です'); }
+  catch { toast('貼り付けできませんでした。長押しで貼り付けてください'); }
+};
+$('pickFile').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  $('aText').value = await f.text(); if (!$('aTitle').value) $('aTitle').value = f.name.replace(/\.[^.]+$/, ''); updInfo(); $('file').value = '';
+};
+async function add(readNow){
+  const text = $('aText').value; if (!text.trim()) return toast('本文が空です');
+  const st = await NR.settings();
+  const a = NR.makeArticle($('aTitle').value, text, st.chunkSize);
+  await NR.db.put(a); toast('追加しました');
+  history.replaceState({v:'list'}, ''); go('list');
+  if (readNow) readAt(a.id, 0);
+}
+$('save').onclick = () => add(false);
+$('saveRead').onclick = () => add(true);
+
+// 設定
+$('sSave').onclick = async () => {
+  const old = await NR.settings();
+  const size = Math.max(80, Math.min(1000, parseInt($('sSize').value) || 300));
+  await NR.db.setKV('settings', { chunkSize: size, tapAction: $('sTap').value, buttons: $('sButtons').value });
+  if (size !== old.chunkSize) for (const a of await NR.db.all()) await NR.db.put(NR.rechunk(a, size));
+  toast('保存しました'); render();
+};
+$('sTest').onclick = async () => {
+  if (!await ensurePerm()) return;
+  await reg.showNotification('テスト通知', { body: 'この通知が見えれば準備完了です。', tag: NR.TAG, silent: true });
+};
+$('sClear').onclick = async () => { if (reg) await NR.closeAll(reg); toast('消去しました'); };
+$('exp').onclick = async () => {
+  const blob = new Blob([JSON.stringify({ v:1, settings: await NR.settings(), articles: await NR.db.all() })], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'notif-reader-backup.json'; a.click();
+};
+$('imp').onclick = () => $('impFile').click();
+$('impFile').onchange = async () => {
+  try {
+    const d = JSON.parse(await $('impFile').files[0].text());
+    for (const a of d.articles || []) if (a.id && a.text && Array.isArray(a.chunks)) await NR.db.put(a);
+    if (d.settings) await NR.db.setKV('settings', d.settings);
+    toast(`${(d.articles||[]).length}件を読み込みました`);
+  } catch { toast('読み込みに失敗しました'); }
+  $('impFile').value = ''; render();
+};
+
+// 共有メニューから受け取ったテキスト
+function handleShare(){
+  const q = new URLSearchParams(location.search);
+  if (!q.has('text') && !q.has('url') && !q.has('title')) return false;
+  const text = [q.get('text'), q.get('url')].filter(Boolean).join('\n\n');
+  history.replaceState(null, '', location.pathname);
+  $('aTitle').value = q.get('title') || ''; $('aText').value = text;
+  go('add'); updInfo();
+  return true;
+}
+
+// 起動
+(async () => {
+  if ('serviceWorker' in navigator) {
+    try {
+      await navigator.serviceWorker.register('sw.js');
+      reg = await navigator.serviceWorker.ready;
+      navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'updated') render(); });
+    } catch (err) { console.error(err); toast('Service Workerを登録できません（HTTPSが必要です）'); }
+  }
+  permUI();
+  if (!handleShare()) go('list');
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+})();
+}
+</script>
+</body>
+</html>
