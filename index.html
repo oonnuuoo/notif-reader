@@ -49,6 +49,7 @@ label{display:block;font-weight:600;margin:12px 0 6px}
   <button id="openSettings" aria-label="設定">⚙</button>
 </header>
 <main>
+  <div id="diag" class="banner" hidden></div>
   <div id="permBanner" class="banner" hidden>
     <div class="row"><span class="grow">通知を表示するには許可が必要です。</span><button id="permBtn">通知を許可</button></div>
   </div>
@@ -152,8 +153,23 @@ function permUI(){
   const ok = 'Notification' in window && Notification.permission === 'granted';
   $('permBanner').hidden = ok || !('Notification' in window);
 }
+let swErr = '';
+function whyNot(){
+  if (!window.isSecureContext || !/^https:|^http:\/\/localhost/.test(location.href))
+    return `HTTPSで開かれていません（現在: ${location.protocol}//${location.host || 'ローカルファイル'}）。HTTPSのサーバーに置いたURLをChromeで開いてください。`;
+  if (!('serviceWorker' in navigator) || !('Notification' in window))
+    return 'このブラウザ（アプリ内ブラウザ等）は通知に対応していません。Chrome本体で開いてください。';
+  if (swErr) return 'Service Workerの登録に失敗しました: ' + swErr;
+  if (!reg) return 'Service Workerの準備中です。数秒待つか、ページを再読み込みしてください。';
+  return '';
+}
+function showDiag(){
+  const m = whyNot(); const d = $('diag');
+  d.hidden = !m; d.textContent = m;
+}
 async function ensurePerm(){
-  if (!('Notification' in window) || !reg) { toast('このブラウザは通知に対応していません'); return false; }
+  const why = whyNot();
+  if (why) { showDiag(); toast('通知を使えません（上部の説明を参照）'); scrollTo(0,0); return false; }
   if (Notification.permission === 'granted') return true;
   const p = await Notification.requestPermission(); permUI();
   if (p !== 'granted') { toast('通知が許可されていません'); return false; }
@@ -275,14 +291,14 @@ function handleShare(){
 
 // 起動
 (async () => {
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && window.isSecureContext) {
     try {
       await navigator.serviceWorker.register('sw.js');
-      reg = await navigator.serviceWorker.ready;
+      reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, rj) => setTimeout(() => rj(new Error('タイムアウト（sw.js が読み込めない可能性）')), 10000))]);
       navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'updated') render(); });
-    } catch (err) { console.error(err); toast('Service Workerを登録できません（HTTPSが必要です）'); }
+    } catch (err) { console.error(err); swErr = err.message || String(err); }
   }
-  permUI();
+  permUI(); showDiag();
   if (!handleShare()) go('list');
   document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 })();
